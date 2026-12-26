@@ -33,8 +33,11 @@ final class Camera: NSObject, ObservableObject {
     var whenIdle: (() -> Void)? { didSet { if phase == .idle { runWhenIdle() } } }
 
     private let queue = DispatchQueue(label: "camera")
-    private let movie = AVCaptureMovieFileOutput()
+    private let frames = AVCaptureVideoDataOutput()
     private let sound = AVCaptureAudioDataOutput()
+    /// Frames and sound arrive here. `writer` is only touched on it.
+    private let samples = DispatchQueue(label: "samples", qos: .userInitiated)
+    private var writer: MovieWriter?
     private var turn = 0
     private var target: URL?
     private var activity: NSObjectProtocol?
@@ -49,14 +52,24 @@ final class Camera: NSObject, ObservableObject {
         preview.videoGravity = .resizeAspect
         sound.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32,
                                AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false]
-        movie.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)   // keeps the file playable after a crash
-        sound.setSampleBufferDelegate(self, queue: DispatchQueue(label: "level"))
+        frames.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+        frames.alwaysDiscardsLateVideoFrames = false
+        frames.setSampleBufferDelegate(self, queue: samples)
+        sound.setSampleBufferDelegate(self, queue: samples)
         let center = NotificationCenter.default
         for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.devicesChanged() }
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let self else { return }
+                if name == AVCaptureDevice.wasDisconnectedNotification, let device = note.object as? AVCaptureDevice,
+                   [cameraID, micID].contains(device.uniqueID) {
+                    endEarly(Trouble("\(device.localizedName) was disconnected."))
+                }
+                devicesChanged()
+            }
         }
         center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] note in
             let error = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
+            self?.endEarly(error ?? Trouble("The camera stopped."))
             self?.fail("The camera stopped. \(error?.localizedDescription ?? "")")
         }
     }
@@ -152,7 +165,7 @@ final class Camera: NSObject, ObservableObject {
             session.addInput(input)
         }
         if session.canSetSessionPreset(.hd1920x1080) { session.sessionPreset = .hd1920x1080 }
-        for output in [movie, sound] as [AVCaptureOutput] where !session.outputs.contains(output) {
+        for output in [frames, sound] as [AVCaptureOutput] where !session.outputs.contains(output) {
             guard session.canAddOutput(output) else { throw Trouble("Recording isn’t available with this camera.") }
             session.addOutput(output)
         }
@@ -160,21 +173,10 @@ final class Camera: NSObject, ObservableObject {
             mirror.automaticallyAdjustsVideoMirroring = false
             mirror.isVideoMirrored = true
         }
-        if let link = movie.connection(with: .video) {
-            if link.isVideoMirroringSupported {      // only the preview is a mirror
-                link.automaticallyAdjustsVideoMirroring = false
-                link.isVideoMirrored = false
-            }
-            movie.setOutputSettings([
-                AVVideoCodecKey: AVVideoCodecType.h264,     // plays everywhere
-                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000],     // about 45 MB a minute
-            ], for: link)
+        if let link = frames.connection(with: .video), link.isVideoMirroringSupported {      // only the preview is a mirror
+            link.automaticallyAdjustsVideoMirroring = false
+            link.isVideoMirrored = false
         }
-    }
-
-    private struct Trouble: LocalizedError {
-        let errorDescription: String?
-        init(_ text: String) { errorDescription = text }
     }
 
     private func fail(_ text: String) {
@@ -207,7 +209,7 @@ final class Camera: NSObject, ObservableObject {
         target = nil
         onFile?(url)
         queue.async { [self] in
-            guard session.isRunning, movie.connection(with: .video)?.isActive == true else {
+            guard session.isRunning, frames.connection(with: .video)?.isActive == true else {
                 DispatchQueue.main.async { [self] in
                     onFile?(nil)
                     setPhase(.idle)
@@ -215,14 +217,56 @@ final class Camera: NSObject, ObservableObject {
                 }
                 return
             }
-            movie.startRecording(to: url, recordingDelegate: self)
+            samples.async { [self] in
+                do { writer = try MovieWriter(url: url) } catch { return finished(saved: false, error) }
+                samples.asyncAfter(deadline: .now() + 5) { [self] in
+                    if let writer, writer.url == url, !writer.isStarted { finishWriting(Trouble("The camera sent no picture.")) }
+                }
+            }
         }
     }
 
     func stop() {
         guard phase == .recording else { return }
         setPhase(.saving)
-        queue.async { [movie] in movie.stopRecording() }
+        samples.async { [self] in finishWriting(nil) }
+    }
+
+    /// Saves what there is when the camera or microphone goes away.
+    private func endEarly(_ reason: Error) {
+        // While starting, `target` is nil once the file has been asked for.
+        guard phase == .recording || (phase == .starting && target == nil) else { return }
+        setPhase(.saving)
+        queue.async { [self] in samples.async { [self] in finishWriting(reason) } }     // after `begin` has made the writer
+    }
+
+    /// On `samples`. Does nothing if the file is already being finished.
+    private func finishWriting(_ reason: Error?) {
+        guard let writer else { return }
+        self.writer = nil
+        writer.finish { [self] saved, error in finished(saved: saved, reason ?? error) }
+    }
+
+    private func began() {
+        DispatchQueue.main.async { [self] in
+            guard phase == .starting else { return }
+            startedAt = Date()
+            setPhase(.recording)
+            // Quit was chosen while the recording was still starting.
+            if whenIdle != nil { stop() }
+        }
+    }
+
+    private func finished(saved: Bool, _ error: Error?) {
+        DispatchQueue.main.async { [self] in
+            onFile?(nil)
+            setPhase(.idle)
+            if let error {
+                alert = saved ? "Recording stopped early, but everything up to then was saved. \(error.localizedDescription)"
+                              : "This recording didn’t save. \(error.localizedDescription)"
+                if status == .ready { devicesChanged() }
+            }
+        }
     }
 
     private func setPhase(_ new: Phase) {
@@ -252,34 +296,20 @@ final class Camera: NSObject, ObservableObject {
     }
 }
 
-extension Camera: AVCaptureFileOutputRecordingDelegate {
-    func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo url: URL, from connections: [AVCaptureConnection]) {
-        DispatchQueue.main.async { [self] in
-            guard phase == .starting else { return }
-            startedAt = Date()
-            setPhase(.recording)
-            // Quit was chosen while the recording was still starting.
-            if whenIdle != nil { stop() }
-        }
-    }
-
-    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo url: URL, from connections: [AVCaptureConnection], error: Error?) {
-        let saved = error == nil || ((error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool ?? false)
-        DispatchQueue.main.async { [self] in
-            onFile?(nil)
-            setPhase(.idle)
-            if let error {
-                alert = saved ? "Recording stopped early, but everything up to then was saved. \(error.localizedDescription)"
-                              : "This recording didn’t save. \(error.localizedDescription)"
-            }
-        }
-    }
-}
-
-extension Camera: AVCaptureAudioDataOutputSampleBufferDelegate {
+extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        let now = Self.loudness(of: buffer)
-        levelLock.withLock { levelValue = max(now, levelValue * 0.85) }
+        if output === sound {
+            let now = Self.loudness(of: buffer)
+            levelLock.withLock { levelValue = max(now, levelValue * 0.85) }
+        }
+        guard let writer else { return }
+        let wasStarted = writer.isStarted
+        do {
+            if output === sound { try writer.add(sound: buffer) } else { try writer.add(frame: buffer) }
+            if writer.isStarted, !wasStarted { began() }
+        } catch {
+            finishWriting(error)
+        }
     }
 
     /// 0 for silence, 1 for a loud voice. Expects 32-bit float samples.
