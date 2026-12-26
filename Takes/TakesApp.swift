@@ -1,0 +1,103 @@
+import SwiftUI
+
+@main
+struct TakesApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        Window("Takes", id: "main") {
+            ContentView()
+                .environmentObject(delegate.camera)
+                .environmentObject(delegate.library)
+        }
+        .defaultSize(width: 1180, height: 760)
+        .commands { RecorderCommands(library: delegate.library) }
+    }
+}
+
+struct RecorderActions {
+    var isRecording: Bool
+    var canRecord: Bool
+    var toggle: () -> Void
+}
+
+private struct RecorderKey: FocusedValueKey { typealias Value = RecorderActions }
+extension FocusedValues {
+    var recorder: RecorderActions? {
+        get { self[RecorderKey.self] }
+        set { self[RecorderKey.self] = newValue }
+    }
+}
+
+private struct RecorderCommands: Commands {
+    let library: Library
+    @FocusedValue(\.recorder) private var recorder
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button(recorder?.isRecording == true ? "Stop Recording" : "Start Recording") { recorder?.toggle() }
+                .keyboardShortcut("n").disabled(recorder?.canRecord != true)
+            Divider()
+            Button("Open Recordings Folder") { NSWorkspace.shared.open(library.folder) }.keyboardShortcut("o")
+            Button("Change Recordings Folder…") { library.chooseFolder() }.disabled(recorder?.isRecording != false)
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    #if DEBUG
+    /// Draws the window to a PNG without using the camera, for checking the layout.
+    private let snapshot = ProcessInfo.processInfo.environment["SNAPSHOT"]
+    #else
+    private let snapshot: String? = nil
+    #endif
+
+    lazy var camera = Camera(isPreview: snapshot != nil)
+    lazy var library = Library()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        camera.onFile = { [library] url in
+            library.busy = url
+            library.reload()
+        }
+        if let snapshot { takeSnapshot(to: snapshot) }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { library.reload() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Finish writing the file before quitting.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard camera.phase != .idle else { return .terminateNow }
+        camera.whenIdle = { sender.reply(toApplicationShouldTerminate: true) }
+        camera.stop()
+        return .terminateLater
+    }
+
+    private func takeSnapshot(to path: String) {
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if let view = NSApp.windows.first(where: { $0.isVisible })?.contentView,
+               let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: image)
+                try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                // How much green is on screen, a few times: it must change as the meter moves.
+                var greens: [Int] = []
+                for _ in 0..<8 {
+                    view.cacheDisplay(in: view.bounds, to: image)
+                    var count = 0
+                    if let p = image.bitmapData {
+                        let step = image.samplesPerPixel
+                        for i in stride(from: 0, to: image.bytesPerRow * image.pixelsHigh - step, by: step)
+                        where Int(p[i + 1]) > Int(p[i]) + 60 && Int(p[i + 1]) > Int(p[i + 2]) + 60 { count += 1 }
+                    }
+                    greens.append(count)
+                    try? await Task.sleep(for: .milliseconds(300))
+                }
+                print("meter", Set(greens).count > 2 ? "moves" : "STUCK", greens)
+            }
+            exit(0)
+        }
+    }
+}
