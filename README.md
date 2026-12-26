@@ -2,9 +2,15 @@
 
 A simple Mac app for recording yourself on camera and watching it back.
 
+![Takes while recording, with the timer, microphone level and list of recordings](docs/recording.png)
+
 - Press **Record** (or R) to start and **Stop** to finish. Each recording saves itself as a new file, named by date and time.
 - Every video in your recordings folder is listed by day. Click one to play it.
 - Choose any folder with **Change…**. Everything stays on your Mac.
+
+![Takes playing a recording picked from the list](docs/playback.png)
+
+<sub>The people in these pictures are illustrated sample footage.</sub>
 
 Written in Swift with SwiftUI and AVFoundation. No other dependencies. Needs macOS 14 or later.
 

@@ -115,7 +115,12 @@ final class Library: ObservableObject {
         reload()
     }
 
-    var folderName: String { (folder.path as NSString).abbreviatingWithTildeInPath }
+    var folderName: String {
+        #if DEBUG
+        if let name = ProcessInfo.processInfo.environment["SNAPSHOT_FOLDER"] { return name }
+        #endif
+        return (folder.path as NSString).abbreviatingWithTildeInPath
+    }
     var isEmpty: Bool { days.isEmpty }
     func contains(_ url: URL) -> Bool { days.contains { $0.items.contains { $0.url == url } } }
 

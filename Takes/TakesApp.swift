@@ -77,8 +77,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func takeSnapshot(to path: String) {
         Task {
+            NSApp.activate(ignoringOtherApps: true)
+            if let window = NSApp.windows.first(where: { $0.isVisible }) {   // just fits a widescreen picture
+                window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1180, height: 593)), display: true)
+            }
             try? await Task.sleep(for: .seconds(4))
-            if let view = NSApp.windows.first(where: { $0.isVisible })?.contentView,
+            // The content view's parent includes the title bar.
+            if let view = NSApp.windows.first(where: { $0.isVisible })?.contentView?.superview,
                let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: image)
                 try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))

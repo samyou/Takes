@@ -1,4 +1,5 @@
 #if DEBUG
+import AppKit
 import AVFoundation
 
 /// Development only, not in the released app.
@@ -6,6 +7,9 @@ import AVFoundation
 /// and reports freezes, playback and microphone level. It records nothing.
 @MainActor
 enum Checks {
+    /// Drawn in place of video, which window snapshots can't capture.
+    static let stage = ProcessInfo.processInfo.environment["SNAPSHOT_STAGE"].flatMap { NSImage(contentsOfFile: $0) }
+
     static func run(camera: Camera, library: Library, player: AVPlayer, select: @escaping (URL?) -> Void) {
         let env = ProcessInfo.processInfo.environment
         if let path = env["SNAPSHOT_PLAY"] {

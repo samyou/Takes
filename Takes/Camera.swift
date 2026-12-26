@@ -69,6 +69,12 @@ final class Camera: NSObject, ObservableObject {
             cameras = [Device(id: "1", name: "MacBook Pro Camera")]
             mics = [Device(id: "1", name: "MacBook Pro Microphone")]
             (cameraID, micID) = ("1", "1")
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["SNAPSHOT_RECORDING"] != nil {
+                phase = .recording
+                startedAt = Date(timeIntervalSinceNow: -83)
+            }
+            #endif
             return
         }
         turn += 1

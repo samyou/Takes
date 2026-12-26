@@ -49,6 +49,9 @@ struct ContentView: View {
                 .accessibilityLabel("Camera preview")
                 .accessibilityHidden(selection != nil)
             if selection != nil { PlayerView(player: player) } else { message }
+            #if DEBUG
+            if let picture = Checks.stage { Image(nsImage: picture).resizable().scaledToFit() }
+            #endif
         }
         .overlay(alignment: .topLeading) {
             if let start = camera.startedAt {
