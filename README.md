@@ -10,8 +10,6 @@ A simple Mac app for recording yourself on camera and watching it back.
 
 ![Takes playing a recording picked from the list](docs/playback.png)
 
-<sub>The people in these pictures are illustrated sample footage.</sub>
-
 Written in Swift with SwiftUI and AVFoundation. No other dependencies. Needs macOS 14 or later.
 
 ## Install
