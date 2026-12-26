@@ -5,7 +5,6 @@ A simple Mac app for recording yourself on camera and watching it back.
 ![Takes while recording, with the timer, microphone level and list of recordings](docs/recording.png)
 
 - Press **Record** (or R) to start and **Stop** to finish. Each recording saves itself as a new file, named by date and time.
-- Files are small: 1080p video takes about 5 to 10 MB a minute.
 - Every video in your recordings folder is listed by day. Click one to play it.
 - Choose any folder with **Change…**. Everything stays on your Mac.
 
@@ -35,7 +34,7 @@ The app is then in `build/dd/Build/Products/Release`.
 
 ```sh
 mkdir -p build
-swiftc -swift-version 5 Takes/{Library,Camera,MovieWriter}.swift Tests/main.swift -o build/takes-tests && build/takes-tests
+swiftc -swift-version 5 Takes/{Library,Camera}.swift Tests/main.swift -o build/takes-tests && build/takes-tests
 ```
 
 ## Share a notarized copy
