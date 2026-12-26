@@ -14,6 +14,12 @@ A simple Mac app for recording yourself on camera and watching it back.
 
 Written in Swift with SwiftUI and AVFoundation. No other dependencies. Needs macOS 14 or later.
 
+## Install
+
+1. Download [Takes.zip](https://github.com/samyou/Takes/releases/latest/download/Takes.zip) and open it.
+2. Drag **Takes** to your Applications folder and open it.
+3. Allow the camera and microphone when your Mac asks.
+
 ## Build
 
 Open `Takes.xcodeproj` in Xcode and press Run, or:
@@ -33,4 +39,4 @@ swiftc -swift-version 5 Takes/{Library,Camera}.swift Tests/main.swift -o build/t
 
 ## Share a notarized copy
 
-This needs a paid Apple Developer account. The steps are at the top of `Tools/release.sh`, which has not been tested yet.
+This needs a paid Apple Developer account. Sign in to it in Xcode, then run `Tools/release.sh TEAMID`. The result is `build/release/Takes.zip`.
