@@ -33,7 +33,7 @@ The app is then in `build/dd/Build/Products/Release`.
 
 ```sh
 mkdir -p build
-swiftc -swift-version 5 Takes/{Library,Camera,Look,MovieWriter}.swift Tests/main.swift -o build/takes-tests && build/takes-tests
+swiftc -O -swift-version 5 Takes/{Library,Camera,Look,MovieWriter}.swift Tests/main.swift -o build/takes-tests && build/takes-tests
 ```
 
 ## Share a notarized copy

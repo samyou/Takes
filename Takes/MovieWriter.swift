@@ -17,6 +17,8 @@ final class MovieWriter {
     private var audio: AVAssetWriterInput?
     private var waiting: [CMSampleBuffer] = []      // sound not written yet
     private var skipped = 0
+    private var lastFrame = CMTime.invalid          // the last one that came in, written or not
+    private var lastWritten = CMTime.negativeInfinity
 
     init(url: URL) throws {
         self.url = url
@@ -35,14 +37,19 @@ final class MovieWriter {
 
     func add(frame buffer: CMSampleBuffer) throws {
         guard buffer.imageBuffer != nil else { return }
+        // Cameras can send a blank frame with a wrong time, mostly when they turn on. Starting from it
+        // would make the movie days long. So a frame counts only if it comes right after another one.
+        let time = buffer.presentationTimeStamp, gap = (time - lastFrame).seconds
+        lastFrame = time
         if !isStarted {
             // The first sound says how many channels there are. Don't wait forever for a dead microphone.
             skipped += 1
-            if waiting.isEmpty, skipped < 30 { return }
+            guard gap > 0, gap < 1, !waiting.isEmpty || skipped >= 30 else { return }
             try start(with: buffer)
         }
-        guard let video, video.isReadyForMoreMediaData else { return }
+        guard let video, video.isReadyForMoreMediaData, gap > 0, gap < 1, time > lastWritten else { return }
         if !video.append(buffer) { throw failure }
+        lastWritten = time
         try writeSound()
     }
 

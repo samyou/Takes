@@ -1,7 +1,8 @@
 // Checks for file naming and folder reading. Needs no camera. Run from the project folder:
-//   swiftc -swift-version 5 Takes/{Library,Camera,Look,MovieWriter}.swift Tests/main.swift -o build/takes-tests && build/takes-tests
+//   swiftc -O -swift-version 5 Takes/{Library,Camera,Look,MovieWriter}.swift Tests/main.swift -o build/takes-tests && build/takes-tests
 import AVFoundation
 
+setvbuf(stdout, nil, _IOLBF, 0)       // shows how far it got, even through a pipe
 var failures = 0
 func check(_ name: String, _ ok: Bool) {
     print(ok ? "PASS" : "FAIL", name)
@@ -74,7 +75,7 @@ func frame(_ n: Int, start: CMTime) throws -> CMSampleBuffer {
 }
 
 /// Feeds the writer in real time, as the camera does.
-func record(_ name: String, seconds: Int, channels: UInt32, look: Look = Look()) async throws -> (saved: Bool, error: Error?, url: URL) {
+func record(_ name: String, seconds: Int, channels: UInt32, look: Look = Look(), strays: Set<Int> = []) async throws -> (saved: Bool, error: Error?, url: URL) {
     let url = folder.appendingPathComponent(name), writer = try MovieWriter(url: url)
     let start = CMTime(value: 1000, timescale: 1), began = Date()
     var sounds = 0
@@ -84,6 +85,7 @@ func record(_ name: String, seconds: Int, channels: UInt32, look: Look = Look())
             try writer.add(sound: tone(0.1, at: start + CMTime(value: CMTimeValue(sounds * 1024), timescale: 48000), channels: channels))
             sounds += 1
         }
+        if strays.contains(n) { try writer.add(frame: frame(0, start: .zero)) }
         let plain = try frame(n, start: start)
         try writer.add(frame: look.isNeutral ? plain : adjuster.apply(look, to: plain)!)
         let wait = Double(n) / 30 + began.timeIntervalSinceNow
@@ -174,6 +176,14 @@ func still(_ url: URL) async throws -> CMSampleBuffer {
 let normal = try await record("normal.mov", seconds: 2, channels: 1), bright = try await record("bright.mov", seconds: 2, channels: 1, look: Look(brightness: 0.5))
 let (a, b) = (measure(try await still(normal.url)).y, measure(try await still(bright.url)).y)
 check("the saved video is adjusted: brightness \(Int(a)) becomes \(Int(b))", normal.saved && bright.saved && bright.error == nil && b > a + 15)
+
+// Cameras can send a frame with a wrong time, most often the first one after they turn on.
+for (name, channels) in [("with sound", 1), ("without sound", 0)] as [(String, UInt32)] {
+    let odd = try await record("strays \(name).mov", seconds: 3, channels: channels, strays: [0, 60])
+    let length = try await AVURLAsset(url: odd.url).load(.duration).seconds
+    check("frames with a wrong time are left out, \(name): \(String(format: "%.2f", length)) s, \(odd.error?.localizedDescription ?? "no error")",
+          odd.saved && odd.error == nil && length > (channels == 0 ? 1.5 : 2.8) && length < 3.1)
+}
 
 let empty = try MovieWriter(url: folder.appendingPathComponent("empty.mov"))
 let nothing = await withCheckedContinuation { done in empty.finish { saved, _ in done.resume(returning: saved) } }
