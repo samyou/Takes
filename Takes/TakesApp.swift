@@ -9,14 +9,16 @@ struct TakesApp: App {
             ContentView()
                 .environmentObject(delegate.camera)
                 .environmentObject(delegate.library)
+                .environmentObject(delegate.updates)
         }
         .defaultSize(width: 1180, height: 760)
-        .commands { RecorderCommands(library: delegate.library) }
+        .commands { RecorderCommands(library: delegate.library, updates: delegate.updates) }
     }
 }
 
 struct RecorderActions {
     var isRecording: Bool
+    var isBusy: Bool
     var canRecord: Bool
     var toggle: () -> Void
 }
@@ -31,10 +33,15 @@ extension FocusedValues {
 
 private struct RecorderCommands: Commands {
     let library: Library
+    @ObservedObject var updates: Updates
     @FocusedValue(\.recorder) private var recorder
     @AppStorage(ListPlace.key) private var listPlace = ListPlace.right
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck || recorder?.isBusy == true)
+            Toggle("Check for Updates Automatically", isOn: $updates.isAutomatic)
+        }
         CommandGroup(replacing: .newItem) {
             Button(recorder?.isRecording == true ? "Stop Recording" : "Start Recording") { recorder?.toggle() }
                 .keyboardShortcut("n").disabled(recorder?.canRecord != true)
@@ -57,12 +64,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
     /// Draws the window to a PNG without using the camera, for checking the layout.
     private let snapshot = ProcessInfo.processInfo.environment["SNAPSHOT"]
+    /// For trying out updates: a setting, because the app opens again without its environment.
+    private let withoutCamera = UserDefaults.standard.bool(forKey: "withoutCamera")
     #else
     private let snapshot: String? = nil
+    private let withoutCamera = false
     #endif
 
-    lazy var camera = Camera(isPreview: snapshot != nil)
+    lazy var camera = Camera(isPreview: snapshot != nil || withoutCamera)
     lazy var library = Library()
+    lazy var updates = Updates(camera: camera, isPreview: snapshot != nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         camera.onFile = { [library] url in

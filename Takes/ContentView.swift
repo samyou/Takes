@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var camera: Camera
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var updates: Updates
     @State private var selection: URL?
     @State private var player = AVPlayer()
     @State private var isAdjusting = false
@@ -45,7 +46,7 @@ struct ContentView: View {
         .alert("Takes", isPresented: Binding(get: { camera.alert != nil }, set: { if !$0 { camera.alert = nil } })) {
             Button("OK") {}
         } message: { Text(camera.alert ?? "") }
-        .focusedSceneValue(\.recorder, RecorderActions(isRecording: camera.phase == .recording, canRecord: canRecord, toggle: toggle))
+        .focusedSceneValue(\.recorder, RecorderActions(isRecording: camera.phase == .recording, isBusy: isBusy, canRecord: canRecord, toggle: toggle))
     }
 
     // MARK: Video
@@ -189,6 +190,7 @@ struct ContentView: View {
             HStack {
                 Text("Recordings").font(.title3.bold())
                 Spacer(minLength: 0)
+                updateButton
                 placeButton
             }
             .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 6)
@@ -232,6 +234,7 @@ struct ContentView: View {
         VStack(spacing: 2) {
             HStack(spacing: 10) {
                 Text("Recordings").font(.headline)
+                updateButton
                 Spacer(minLength: 0)
                 Text("Saving to").foregroundStyle(.secondary)
                 Button(library.folderName) { NSWorkspace.shared.open(library.folder) }
@@ -306,6 +309,16 @@ struct ContentView: View {
 
     private var emptyText: String {
         library.problem ?? (library.loaded ? "Press Record to start. Each recording saves itself and shows up here." : "")
+    }
+
+    /// Only there when a newer version was found.
+    @ViewBuilder private var updateButton: some View {
+        if let version = updates.available {
+            Button("Update to \(version)") { updates.check() }
+                .buttonStyle(.borderedProminent).controlSize(.small).fixedSize()
+                .disabled(isBusy)
+                .help("See what is new and install it")
+        }
     }
 
     private var placeButton: some View {

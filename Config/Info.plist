@@ -10,5 +10,11 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Takes records sound with the video. Recordings stay on your Mac.</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/samyou/Takes/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>ZwUsc2subuCuruVNp9sQbUHRZn6yKlvVpwfP9oH7Gmo=</string>
 </dict>
 </plist>
