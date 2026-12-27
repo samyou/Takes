@@ -6,20 +6,30 @@ struct ContentView: View {
     @EnvironmentObject private var library: Library
     @State private var selection: URL?
     @State private var player = AVPlayer()
+    @State private var isAdjusting = false
+    @AppStorage(ListPlace.key) private var listPlace = ListPlace.right
+    @FocusState private var isStripFocused: Bool
+    /// Scroll bars that are always shown, as with a mouse, need room under the strip.
+    @State private var hasFixedScrollBars = NSScroller.preferredScrollerStyle == .legacy
 
     private var isBusy: Bool { camera.phase != .idle }
 
     var body: some View {
-        HStack(spacing: 0) {
+        // One layout that changes direction, so the camera view is never remade.
+        let layout = listPlace == .right ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        layout {
             VStack(spacing: 0) {
                 stage
-                controls.padding(.vertical, 16)
+                controls.padding(.vertical, listPlace == .right ? 16 : 10)
             }
-            .padding([.horizontal, .top], 20)
+            .padding(.horizontal, 20).padding(.top, listPlace == .right ? 20 : 10)
             .frame(minWidth: 620)
             .background(Color(nsColor: .windowBackgroundColor))
             Divider()
-            sidebar.frame(width: 320)
+            switch listPlace {
+            case .right: sidebar.frame(width: 320)
+            case .bottom: strip
+            }
         }
         .frame(minHeight: 460)
         .onAppear {
@@ -109,6 +119,12 @@ struct ContentView: View {
                     Button("Back to Camera") { selection = nil }.keyboardShortcut(.cancelAction)
                 } else {
                     picker("Camera", camera.cameras, camera.cameraID, camera.use(camera:))
+                    Button { isAdjusting.toggle() } label: {
+                        Image(systemName: "slider.horizontal.3").foregroundStyle(camera.look.isNeutral ? Color.primary : Color.accentColor)
+                    }
+                    .help("Adjust the picture")
+                    .accessibilityLabel("Adjust Picture")
+                    .popover(isPresented: $isAdjusting, arrowEdge: .bottom) { LookPanel(look: $camera.look) }     // below, to keep the picture in view
                 }
                 Spacer(minLength: 0)
             }
@@ -170,11 +186,14 @@ struct ContentView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            Text("Recordings").font(.title3.bold())
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 6)
+            HStack {
+                Text("Recordings").font(.title3.bold())
+                Spacer(minLength: 0)
+                placeButton
+            }
+            .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 6)
             if library.isEmpty {
-                Text(library.problem ?? (library.loaded ? "Press Record to start. Each recording saves itself and shows up here." : ""))
+                Text(emptyText)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(18)
@@ -183,10 +202,7 @@ struct ContentView: View {
                     ForEach(library.days) { day in
                         Section(day.title) {
                             ForEach(day.items) { item in
-                                Row(item: item).contextMenu {
-                                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
-                                    Button("Move to Trash") { delete(item.url) }
-                                }
+                                Row(item: item).contextMenu { actions(for: item) }
                             }
                         }
                     }
@@ -211,27 +227,143 @@ struct ContentView: View {
         .background(.background.secondary)
     }
 
+    /// The list along the bottom, for small screens: as low as it can be, to leave room for the picture.
+    private var strip: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 10) {
+                Text("Recordings").font(.headline)
+                Spacer(minLength: 0)
+                Text("Saving to").foregroundStyle(.secondary)
+                Button(library.folderName) { NSWorkspace.shared.open(library.folder) }
+                    .buttonStyle(.plain).lineLimit(1).truncationMode(.middle).help("Open this folder")
+                Button("Change…") { library.chooseFolder() }.disabled(isBusy)
+                placeButton
+            }
+            .font(.callout).controlSize(.small)
+            .padding(.horizontal, 20)
+            if library.isEmpty {
+                Text(emptyText).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.horizontal, 20)
+            } else {
+                cards
+            }
+        }
+        .padding(.top, 6)
+        .frame(height: hasFixedScrollBars ? 148 : 134)
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            hasFixedScrollBars = NSScroller.preferredScrollerStyle == .legacy
+        }
+        .background(.background.secondary)
+    }
+
+    private var cards: some View {
+        ScrollViewReader { scroller in
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 6) {
+                    ForEach(library.days) { day in
+                        ForEach(day.items) { item in
+                            let isFirst = item == day.items.first
+                            VStack(alignment: .leading, spacing: 0) {
+                                // The day's name may reach over the next card of the same day.
+                                Text(isFirst ? day.title : " ").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    .fixedSize()
+                                    .frame(width: day.items.count > 1 ? Row.cardWidth : nil, alignment: .leading)
+                                    .padding(.leading, 5)
+                                    .accessibilityHidden(!isFirst)
+                                Button { selection = item.url; isStripFocused = true } label: {
+                                    Row(item: item, isCard: true)
+                                        .padding(.horizontal, 5).padding(.vertical, 4)
+                                        .background(selection == item.url ? Color.accentColor.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .focusable(false)
+                                .accessibilityAddTraits(selection == item.url ? .isSelected : [])
+                                .contextMenu { actions(for: item) }
+                            }
+                            .padding(.leading, isFirst && day.id != library.days.first?.id ? 10 : 0)
+                            .id(item.url)
+                        }
+                    }
+                }
+                .padding(.horizontal, 15)
+            }
+            .focusable()
+            .focused($isStripFocused)
+            .focusEffectDisabled()
+            .onMoveCommand { direction in
+                if direction == .left { move(-1) } else if direction == .right { move(1) }
+            }
+            .onDeleteCommand { if let selection { delete(selection) } }
+            .onChange(of: selection, initial: true) { _, url in
+                if let url { withAnimation { scroller.scrollTo(url) } }
+            }
+            .disabled(isBusy)
+            .opacity(isBusy ? 0.5 : 1)
+        }
+    }
+
+    private var emptyText: String {
+        library.problem ?? (library.loaded ? "Press Record to start. Each recording saves itself and shows up here." : "")
+    }
+
+    private var placeButton: some View {
+        let other: ListPlace = listPlace == .right ? .bottom : .right
+        return Button { listPlace = other } label: { Image(systemName: other.symbol) }
+            .buttonStyle(.borderless)
+            .help("Move the list \(other == .right ? "to the right" : "to the bottom")")
+            .accessibilityLabel("Move List \(other.title)")
+    }
+
+    @ViewBuilder private func actions(for item: Recording) -> some View {
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+        Button("Move to Trash") { delete(item.url) }
+    }
+
     private struct Row: View {
+        static let cardWidth = 100.0
         let item: Recording
+        /// Smaller, with the text on and under the picture, for the strip.
+        var isCard = false
         @State private var info: Previews.Info?
 
         var body: some View {
             let info = info ?? Previews.shared.cached(item)
-            HStack(spacing: 12) {
-                ZStack {
-                    Color(white: 0.05)
-                    if let image = info?.image { Image(nsImage: image).resizable().scaledToFill() }
-                }
-                .frame(width: 88, height: 50).clipShape(RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.isDated ? item.date.formatted(date: .omitted, time: .standard) : item.url.lastPathComponent)
-                        .fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-                    Text([info?.seconds.map(RecordingFiles.clock), item.size.formatted(.byteCount(style: .file))].compactMap { $0 }.joined(separator: " · "))
-                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            let length = info?.seconds.map(RecordingFiles.clock), size = item.size.formatted(.byteCount(style: .file))
+            let name = Text(item.isDated ? item.date.formatted(date: .omitted, time: .standard) : item.url.lastPathComponent)
+                .fontWeight(.semibold)
+            let picture = ZStack {
+                Color(white: 0.05)
+                if let image = info?.image { Image(nsImage: image).resizable().scaledToFill() }
+            }
+            Group {
+                if isCard {
+                    VStack(alignment: .leading, spacing: 2) {
+                        picture.frame(width: Self.cardWidth, height: 56)
+                            .overlay(alignment: .bottomTrailing) {
+                                if let length {
+                                    Text(length).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
+                                        .padding(.horizontal, 4).padding(.vertical, 1)
+                                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4)).padding(3)
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                        name.font(.caption).lineLimit(1).truncationMode(.middle).frame(width: Self.cardWidth, alignment: .leading)
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        picture.frame(width: 88, height: 50).clipShape(RoundedRectangle(cornerRadius: 6))
+                        VStack(alignment: .leading, spacing: 2) {
+                            name.lineLimit(1).truncationMode(.middle)
+                            Text([length, size].compactMap { $0 }.joined(separator: " · "))
+                                .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                    .padding(.vertical, 3)
                 }
             }
-            .padding(.vertical, 3)
-            .help(item.url.lastPathComponent)
+            .help(isCard ? "\(item.url.lastPathComponent), \(size)" : item.url.lastPathComponent)
             .accessibilityElement(children: .combine)
             .task(id: item) { self.info = await Previews.shared.load(item) }
         }
@@ -251,6 +383,13 @@ struct ContentView: View {
         }
     }
 
+    /// Selects the recording before or after the current one, for the arrow keys.
+    private func move(_ step: Int) {
+        let urls = library.days.flatMap(\.items).map(\.url)
+        guard let now = urls.firstIndex(where: { $0 == selection }) else { selection = urls.first; return }
+        if urls.indices.contains(now + step) { selection = urls[now + step] }
+    }
+
     private func toggle() {
         if camera.phase == .recording { return camera.stop() }
         guard canRecord else { return }
@@ -263,6 +402,49 @@ struct ContentView: View {
     private func delete(_ url: URL) {
         if selection == url { selection = nil }
         if let problem = library.trash(url) { camera.alert = problem }
+    }
+}
+
+/// Where the list of recordings is.
+enum ListPlace: String, CaseIterable {
+    case right, bottom
+    static let key = "listPlace"
+    var title: String { self == .right ? "to the Right" : "to the Bottom" }
+    var symbol: String { self == .right ? "sidebar.right" : "rectangle.bottomthird.inset.filled" }
+}
+
+/// Sliders for the camera's picture. They also change what is recorded.
+private struct LookPanel: View {
+    @Binding var look: Look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                row("Brightness", $look.brightness)
+                row("Contrast", $look.contrast)
+                row("Saturation", $look.saturation)
+                row("Warmth", $look.warmth)
+                row("Sharpness", $look.sharpness, from: 0)
+            }
+            HStack {
+                Text("Used for new recordings.").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Reset") { look = Look() }.disabled(look.isNeutral)
+            }
+        }
+        .padding(16)
+        .frame(width: 330)
+    }
+
+    private func row(_ title: String, _ value: Binding<Double>, from low: Double = -1) -> some View {
+        // Easy to put back to exactly zero.
+        let snapped = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = abs($0) < 0.04 ? 0 : ($0 * 100).rounded() / 100 })
+        return GridRow {
+            Text(title)
+            Slider(value: snapped, in: low...1) { Text(title) }.labelsHidden()
+            Text(Int((value.wrappedValue * 100).rounded()), format: .number.sign(strategy: low < 0 ? .always(includingZero: false) : .automatic))
+                .monospacedDigit().foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
+        }
     }
 }
 

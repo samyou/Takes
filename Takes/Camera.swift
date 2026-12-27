@@ -23,9 +23,18 @@ final class Camera: NSObject, ObservableObject {
     @Published private(set) var cameraID = ""
     @Published private(set) var micID = ""
     @Published var alert: String?
+    /// Changes the preview and what is recorded, also while recording.
+    @Published var look = Look.saved {
+        didSet {
+            look.save()
+            samples.async { [self, look] in activeLook = look }
+        }
+    }
 
     /// Lives as long as the app: adding or removing it would touch the session.
     let preview: AVCaptureVideoPreviewLayer
+    /// Covers `preview` with the adjusted picture. Empty, so see-through, when nothing is adjusted.
+    private let adjusted = AVSampleBufferDisplayLayer()
     private let session = AVCaptureSession()
     /// Called on the main thread with the file being written, or nil when it is done.
     var onFile: ((URL?) -> Void)?
@@ -35,9 +44,12 @@ final class Camera: NSObject, ObservableObject {
     private let queue = DispatchQueue(label: "camera")
     private let frames = AVCaptureVideoDataOutput()
     private let sound = AVCaptureAudioDataOutput()
-    /// Frames and sound arrive here. `writer` is only touched on it.
+    /// Frames and sound arrive here. `writer` and the next three are only touched on it.
     private let samples = DispatchQueue(label: "samples", qos: .userInitiated)
     private var writer: MovieWriter?
+    private let adjuster = Adjuster()
+    private var activeLook = Look()
+    private var isCovered = false
     private var turn = 0
     private var target: URL?
     private var activity: NSObjectProtocol?
@@ -50,6 +62,11 @@ final class Camera: NSObject, ObservableObject {
         preview = AVCaptureVideoPreviewLayer(session: session)
         super.init()
         preview.videoGravity = .resizeAspect
+        adjusted.videoGravity = .resizeAspect
+        adjusted.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        adjusted.transform = CATransform3DMakeScale(-1, 1, 1)       // a mirror, like `preview`
+        preview.addSublayer(adjusted)
+        activeLook = look
         sound.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32,
                                AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false]
         frames.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
@@ -111,7 +128,10 @@ final class Camera: NSObject, ObservableObject {
         guard phase == .idle else { return }
         turn += 1
         status = .off
-        queue.async { [session] in if session.isRunning { session.stopRunning() } }
+        queue.async { [self] in
+            if session.isRunning { session.stopRunning() }
+            samples.async { [self] in uncover() }       // no old picture when it starts again
+        }
     }
 
     func use(camera id: String) { UserDefaults.standard.set(id, forKey: "camera"); start() }
@@ -302,6 +322,7 @@ extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDa
             let now = Self.loudness(of: buffer)
             levelLock.withLock { levelValue = max(now, levelValue * 0.85) }
         }
+        let buffer = output === frames ? adjust(buffer) : buffer
         guard let writer else { return }
         let wasStarted = writer.isStarted
         do {
@@ -310,6 +331,27 @@ extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDa
         } catch {
             finishWriting(error)
         }
+    }
+
+    /// The frame to record. Shows it too, if it differs from the camera's own.
+    private func adjust(_ frame: CMSampleBuffer) -> CMSampleBuffer {
+        guard !activeLook.isNeutral, let new = adjuster.apply(activeLook, to: frame),
+              let shown = try? CMSampleBuffer(copying: new) else {
+            uncover()
+            return frame
+        }
+        shown.sampleAttachments[0][.displayImmediately] = true
+        let screen = adjusted.sampleBufferRenderer
+        if screen.status == .failed { screen.flush() }
+        screen.enqueue(shown)
+        isCovered = true
+        return new
+    }
+
+    private func uncover() {
+        guard isCovered else { return }
+        isCovered = false
+        adjusted.sampleBufferRenderer.flush(removingDisplayedImage: true)
     }
 
     /// 0 for silence, 1 for a loud voice. Expects 32-bit float samples.

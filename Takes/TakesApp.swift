@@ -32,6 +32,7 @@ extension FocusedValues {
 private struct RecorderCommands: Commands {
     let library: Library
     @FocusedValue(\.recorder) private var recorder
+    @AppStorage(ListPlace.key) private var listPlace = ListPlace.right
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -40,6 +41,13 @@ private struct RecorderCommands: Commands {
             Divider()
             Button("Open Recordings Folder") { NSWorkspace.shared.open(library.folder) }.keyboardShortcut("o")
             Button("Change Recordings Folder…") { library.chooseFolder() }.disabled(recorder?.isRecording != false)
+        }
+        CommandGroup(before: .toolbar) {
+            Picker("Recordings List", selection: $listPlace) {
+                Text("On the Right").tag(ListPlace.right)
+                Text("At the Bottom").tag(ListPlace.bottom)
+            }
+            Divider()
         }
     }
 }
