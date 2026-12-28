@@ -237,8 +237,9 @@ final class Camera: NSObject, ObservableObject {
                 }
                 return
             }
+            let clock = session.synchronizationClock ?? .hostTimeClock
             samples.async { [self] in
-                do { writer = try MovieWriter(url: url) } catch { return finished(saved: false, error) }
+                do { writer = try MovieWriter(url: url, clock: clock) } catch { return finished(saved: false, error) }
                 samples.asyncAfter(deadline: .now() + 5) { [self] in
                     if let writer, writer.url == url, !writer.isStarted { finishWriting(Trouble("The camera sent no picture.")) }
                 }

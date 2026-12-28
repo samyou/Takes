@@ -74,10 +74,10 @@ func frame(_ n: Int, start: CMTime) throws -> CMSampleBuffer {
                               sampleTiming: CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: start + CMTime(value: CMTimeValue(n), timescale: 30), decodeTimeStamp: .invalid))
 }
 
-/// Feeds the writer in real time, as the camera does.
-func record(_ name: String, seconds: Int, channels: UInt32, look: Look = Look(), strays: Set<Int> = []) async throws -> (saved: Bool, error: Error?, url: URL) {
+/// Feeds the writer in real time, as the camera does. `run` frames with a wrong time come before each of `strays`.
+func record(_ name: String, seconds: Int, channels: UInt32, look: Look = Look(), strays: Set<Int> = [], run: Int = 1) async throws -> (saved: Bool, error: Error?, url: URL) {
     let url = folder.appendingPathComponent(name), writer = try MovieWriter(url: url)
-    let start = CMTime(value: 1000, timescale: 1), began = Date()
+    let start = CMClock.hostTimeClock.time, began = Date()
     var sounds = 0
     let adjuster = Adjuster()
     for n in 0..<seconds * 30 {
@@ -85,7 +85,7 @@ func record(_ name: String, seconds: Int, channels: UInt32, look: Look = Look(),
             try writer.add(sound: tone(0.1, at: start + CMTime(value: CMTimeValue(sounds * 1024), timescale: 48000), channels: channels))
             sounds += 1
         }
-        if strays.contains(n) { try writer.add(frame: frame(0, start: .zero)) }
+        if strays.contains(n) { for k in 0..<run { try writer.add(frame: frame(k, start: .zero)) } }
         let plain = try frame(n, start: start)
         try writer.add(frame: look.isNeutral ? plain : adjuster.apply(look, to: plain)!)
         let wait = Double(n) / 30 + began.timeIntervalSinceNow
@@ -177,12 +177,21 @@ let normal = try await record("normal.mov", seconds: 2, channels: 1), bright = t
 let (a, b) = (measure(try await still(normal.url)).y, measure(try await still(bright.url)).y)
 check("the saved video is adjusted: brightness \(Int(a)) becomes \(Int(b))", normal.saved && bright.saved && bright.error == nil && b > a + 15)
 
-// Cameras can send a frame with a wrong time, most often the first one after they turn on.
-for (name, channels) in [("with sound", 1), ("without sound", 0)] as [(String, UInt32)] {
-    let odd = try await record("strays \(name).mov", seconds: 3, channels: channels, strays: [0, 60])
-    let length = try await AVURLAsset(url: odd.url).load(.duration).seconds
-    check("frames with a wrong time are left out, \(name): \(String(format: "%.2f", length)) s, \(odd.error?.localizedDescription ?? "no error")",
-          odd.saved && odd.error == nil && length > (channels == 0 ? 1.5 : 2.8) && length < 3.1)
+// Cameras can send frames with a wrong time, one or several in a row, most often as they turn on.
+try await withThrowingTaskGroup(of: (Int, UInt32, Bool, Error?, URL).self) { group in
+    for run in [1, 2, 5] {
+        for channels: UInt32 in [0, 1] {
+            group.addTask {
+                let r = try await record("strays \(run) \(channels).mov", seconds: 3, channels: channels, strays: [0, 60], run: run)
+                return (run, channels, r.saved, r.error, r.url)
+            }
+        }
+    }
+    for try await (run, channels, saved, error, url) in group {
+        let length = try await AVURLAsset(url: url).load(.duration).seconds
+        check("\(run) in a row with a wrong time are left out, \(channels) channels: \(String(format: "%.2f", length)) s, \(error?.localizedDescription ?? "no error")",
+              saved && error == nil && length > (channels == 0 ? 1.5 : 2.8) && length < 3.1)
+    }
 }
 
 let empty = try MovieWriter(url: folder.appendingPathComponent("empty.mov"))

@@ -13,15 +13,17 @@ final class MovieWriter {
     let url: URL
     private(set) var isStarted = false
     private let writer: AVAssetWriter
+    private let clock: CMClock                      // what the times of frames and sound are measured with
     private var video: AVAssetWriterInput?
     private var audio: AVAssetWriterInput?
     private var waiting: [CMSampleBuffer] = []      // sound not written yet
     private var skipped = 0
-    private var lastFrame = CMTime.invalid          // the last one that came in, written or not
+    private var lastFrame = CMTime.invalid          // the last one with a right time, written or not
     private var lastWritten = CMTime.negativeInfinity
 
-    init(url: URL) throws {
+    init(url: URL, clock: CMClock = .hostTimeClock) throws {
         self.url = url
+        self.clock = clock
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         writer.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)   // keeps the file playable after a crash
     }
@@ -37,9 +39,11 @@ final class MovieWriter {
 
     func add(frame buffer: CMSampleBuffer) throws {
         guard buffer.imageBuffer != nil else { return }
-        // Cameras can send a blank frame with a wrong time, mostly when they turn on. Starting from it
-        // would make the movie days long. So a frame counts only if it comes right after another one.
+        // Cameras can send blank frames with a wrong time, mostly when they turn on, and several in a row.
+        // Starting from one would make the movie days long. So a frame counts only if its time is about now,
+        // give or take what a busy Mac can fall behind, and it comes right after another one.
         let time = buffer.presentationTimeStamp, gap = (time - lastFrame).seconds
+        guard abs((clock.time - time).seconds) < 10 else { return }
         lastFrame = time
         if !isStarted {
             // The first sound says how many channels there are. Don't wait forever for a dead microphone.
