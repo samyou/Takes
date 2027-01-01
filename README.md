@@ -7,7 +7,7 @@ A simple Mac app for recording yourself on camera and watching it back.
 - Press **Record** (or R) to start and **Stop** to finish. Each recording saves itself as a new file, named by date and time.
 - Files are small: 1080p video takes about 5 to 15 MB a minute.
 - Adjust brightness, contrast, saturation, warmth and sharpness with the sliders button. You see the change live, and it is saved in the video.
-- Every video in your recordings folder is listed by day. Click one to play it. The list can be on the right, or along the bottom to save space on a small screen.
+- Every video in your recordings folder is listed by day. Click one to play it, then **Back to Camera** (or R) to see yourself again before the next recording. The camera stays on for two minutes while you watch, so it is there at once when you go back. The list can be on the right, or along the bottom to save space on a small screen.
 - Choose any folder with **Change…**. Your recordings stay on your Mac.
 - Takes looks for a new version on GitHub once a day, and shows an **Update** button when there is one. You can turn this off in the Takes menu.
 

@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreAudio
 
 /// The camera, the microphone, and writing them to a file.
 ///
@@ -56,9 +57,15 @@ final class Camera: NSObject, ObservableObject {
     private let levelLock = NSLock()
     private var levelValue: Float = 0
     private let isPreview: Bool
+    /// Seconds the camera stays on while a recording is open. Starting it takes over a second.
+    private let restDelay: TimeInterval
+    /// Turns the camera off when that time is over. Nil unless a recording is open and the camera still on.
+    private var rest: DispatchWorkItem?
+    private var isMicWireless = false
 
-    init(isPreview: Bool = false) {
+    init(isPreview: Bool = false, restDelay: TimeInterval = 120) {
         self.isPreview = isPreview
+        self.restDelay = restDelay
         preview = AVCaptureVideoPreviewLayer(session: session)
         super.init()
         preview.videoGravity = .resizeAspect
@@ -123,8 +130,25 @@ final class Camera: NSObject, ObservableObject {
         }
     }
 
-    /// Turns the camera light off, e.g. while watching a recording.
+    /// While watching a recording: turns the camera off after a while, so that going back soon is instant.
     func pause() {
+        rest?.cancel()
+        // A Bluetooth headset plays with poor sound for as long as its microphone is on.
+        guard status == .ready, !isMicWireless else { return turnOff() }
+        let work = DispatchWorkItem { [weak self] in self?.turnOff() }
+        rest = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + restDelay, execute: work)
+    }
+
+    /// Back from watching a recording.
+    func resume() {
+        rest?.cancel()
+        rest = nil
+        if status != .ready, phase == .idle { start() }
+    }
+
+    private func turnOff() {
+        rest = nil
         guard phase == .idle else { return }
         turn += 1
         status = .off
@@ -167,6 +191,8 @@ final class Camera: NSObject, ObservableObject {
                 mics = inputs.map { Device(id: $0.uniqueID, name: $0.localizedName) }
                 cameraID = cam?.uniqueID ?? ""
                 micID = mic?.uniqueID ?? ""
+                isMicWireless = [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
+                    .contains(UInt32(bitPattern: mic?.transportType ?? 0))
                 if let problem { fail(problem) } else { status = .ready; if target != nil { begin() } }
             }
         }
@@ -212,7 +238,8 @@ final class Camera: NSObject, ObservableObject {
 
     private func devicesChanged() {
         guard phase == .idle, status != .off, !isPreview else { return }
-        start()
+        // Nobody sees the camera now, and the new microphone may be a Bluetooth one.
+        if rest != nil { rest?.cancel(); turnOff() } else { start() }
     }
 
     // MARK: Recording

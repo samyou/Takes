@@ -46,7 +46,7 @@ struct ContentView: View {
         .alert("Takes", isPresented: Binding(get: { camera.alert != nil }, set: { if !$0 { camera.alert = nil } })) {
             Button("OK") {}
         } message: { Text(camera.alert ?? "") }
-        .focusedSceneValue(\.recorder, RecorderActions(isRecording: camera.phase == .recording, isBusy: isBusy, canRecord: canRecord, toggle: toggle))
+        .focusedSceneValue(\.recorder, RecorderActions(isRecording: camera.phase == .recording, isBusy: isBusy, isWatching: isWatching, canPress: canPress, press: press))
     }
 
     // MARK: Video
@@ -109,16 +109,18 @@ struct ContentView: View {
 
     // MARK: Controls
 
-    private var canRecord: Bool {
-        camera.phase == .recording || (camera.phase == .idle && (camera.status == .ready || selection != nil))
+    /// A recording is open instead of the camera. The main button then goes back to the camera,
+    /// so you always see yourself before you record.
+    private var isWatching: Bool { selection != nil && !isBusy }
+
+    private var canPress: Bool {
+        isWatching || camera.phase == .recording || (camera.phase == .idle && camera.status == .ready)
     }
 
     private var controls: some View {
         HStack(spacing: 16) {
             HStack {
-                if selection != nil {
-                    Button("Back to Camera") { selection = nil }.keyboardShortcut(.cancelAction)
-                } else {
+                if selection == nil {
                     picker("Camera", camera.cameras, camera.cameraID, camera.use(camera:))
                     Button { isAdjusting.toggle() } label: {
                         Image(systemName: "slider.horizontal.3").foregroundStyle(camera.look.isNeutral ? Color.primary : Color.accentColor)
@@ -131,17 +133,17 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity)
 
-            Button(action: toggle) {
-                Label(recordTitle, systemImage: isBusy ? "stop.fill" : "circle.fill")
+            Button(action: press) {
+                Label(mainTitle, systemImage: isWatching ? "video.fill" : isBusy ? "stop.fill" : "circle.fill")
                     .font(.title3.weight(.semibold))
                     .padding(.horizontal, 22).frame(height: 48)
-                    .foregroundStyle(.white)
-                    .background(Color(red: 0.88, green: 0.19, blue: 0.15), in: Capsule())
+                    .foregroundStyle(isWatching ? Color.primary : .white)
+                    .background(isWatching ? Color.primary.opacity(0.12) : Color(red: 0.88, green: 0.19, blue: 0.15), in: Capsule())
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .opacity(canRecord ? 1 : 0.5)
-            .disabled(!canRecord)
+            .opacity(canPress ? 1 : 0.5)
+            .disabled(!canPress)
             .keyboardShortcut("r", modifiers: [])
             .help("Shortcut: R")
             .fixedSize()
@@ -160,15 +162,20 @@ struct ContentView: View {
         }
         .controlSize(.large)
         .background {
-            if selection != nil {       // space bar plays and pauses, wherever the focus is
-                Button("Play or Pause") { player.rate == 0 ? player.play() : player.pause() }
-                    .keyboardShortcut(.space, modifiers: []).opacity(0).accessibilityHidden(true)
+            if selection != nil {       // shortcuts that work wherever the focus is
+                Group {
+                    Button("Play or Pause") { player.rate == 0 ? player.play() : player.pause() }
+                        .keyboardShortcut(.space, modifiers: [])
+                    Button("Close") { selection = nil }.keyboardShortcut(.cancelAction)
+                }
+                .opacity(0).accessibilityHidden(true)
             }
         }
     }
 
-    private var recordTitle: String {
-        switch camera.phase {
+    private var mainTitle: String {
+        if isWatching { return "Back to Camera" }
+        return switch camera.phase {
         case .idle: "Record"
         case .starting: "Starting"
         case .recording: "Stop"
@@ -392,7 +399,7 @@ struct ContentView: View {
         } else {
             player.pause()
             player.replaceCurrentItem(with: nil)
-            if camera.status != .ready, camera.phase == .idle { camera.start() }
+            camera.resume()
         }
     }
 
@@ -403,13 +410,13 @@ struct ContentView: View {
         if urls.indices.contains(now + step) { selection = urls[now + step] }
     }
 
-    private func toggle() {
+    /// What the main button does: back to the camera, record or stop.
+    private func press() {
         if camera.phase == .recording { return camera.stop() }
-        guard canRecord else { return }
+        guard canPress else { return }
+        if isWatching { selection = nil; return }
         if let problem = library.cannotSave() { camera.alert = problem; return }
-        player.pause()
         camera.record(to: RecordingFiles.newURL(in: library.folder))
-        selection = nil
     }
 
     private func delete(_ url: URL) {

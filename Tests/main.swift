@@ -194,6 +194,24 @@ try await withThrowingTaskGroup(of: (Int, UInt32, Bool, Error?, URL).self) { gro
     }
 }
 
+// While a recording is open the camera stays on for a while, here half a second.
+let resting = Camera(isPreview: true, restDelay: 0.5)
+resting.start()
+resting.pause()
+check("the camera stays on when a recording opens", resting.status == .ready)
+resting.resume()
+try await Task.sleep(for: .seconds(1))
+check("going back keeps it on", resting.status == .ready)
+resting.pause()
+try await Task.sleep(for: .seconds(0.3))
+resting.pause()
+try await Task.sleep(for: .seconds(0.3))
+check("opening another recording starts the time again", resting.status == .ready)
+try await Task.sleep(for: .seconds(0.7))
+check("it turns off after that", resting.status == .off)
+resting.resume()
+check("going back turns it on again", resting.status == .ready)
+
 let empty = try MovieWriter(url: folder.appendingPathComponent("empty.mov"))
 let nothing = await withCheckedContinuation { done in empty.finish { saved, _ in done.resume(returning: saved) } }
 check("no frames means nothing saved", !nothing && !FileManager.default.fileExists(atPath: empty.url.path))

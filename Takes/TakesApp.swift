@@ -19,8 +19,9 @@ struct TakesApp: App {
 struct RecorderActions {
     var isRecording: Bool
     var isBusy: Bool
-    var canRecord: Bool
-    var toggle: () -> Void
+    var isWatching: Bool
+    var canPress: Bool
+    var press: () -> Void
 }
 
 private struct RecorderKey: FocusedValueKey { typealias Value = RecorderActions }
@@ -43,8 +44,8 @@ private struct RecorderCommands: Commands {
             Toggle("Check for Updates Automatically", isOn: $updates.isAutomatic)
         }
         CommandGroup(replacing: .newItem) {
-            Button(recorder?.isRecording == true ? "Stop Recording" : "Start Recording") { recorder?.toggle() }
-                .keyboardShortcut("n").disabled(recorder?.canRecord != true)
+            Button(recorder?.isRecording == true ? "Stop Recording" : recorder?.isWatching == true ? "Back to Camera" : "Start Recording") { recorder?.press() }
+                .keyboardShortcut("n").disabled(recorder?.canPress != true)
             Divider()
             Button("Open Recordings Folder") { NSWorkspace.shared.open(library.folder) }.keyboardShortcut("o")
             Button("Change Recordings Folder…") { library.chooseFolder() }.disabled(recorder?.isRecording != false)
